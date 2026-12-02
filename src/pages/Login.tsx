@@ -2,6 +2,30 @@ import React, { useState, useEffect } from "react"; // <-- Adicionado useEffect 
 import { Lock, Phone, MapPin } from "lucide-react"; 
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
+import { API_URL } from "../lib/api";
+
+// Perfis autorizados a entrar no painel (definidos em app/termos.tsx do mobile).
+// Usamos lista de permissao (allowlist) e nao de bloqueio: assim um perfil novo
+// nunca entra por engano.
+const PERFIS_DO_PAINEL = [
+  "FUNCIONARIO",
+  "GESTOR_SETOR",
+  "VEREADOR",
+  "PREFEITO",
+  "SUPER_ADMIN",
+];
+
+// O banco grava "CIDADÃO" (com til) em /api/cidadaos, mas a entidade tem
+// "CIDADAO" como valor padrao. Normalizar evita que a comparacao falhe.
+const normalizarPerfil = (perfil?: string | null) =>
+  (perfil ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .trim();
+
+const podeAcessarPainel = (perfil?: string | null) =>
+  PERFIS_DO_PAINEL.includes(normalizarPerfil(perfil));
 
 export default function Login() {
   const navigate = useNavigate();
@@ -19,7 +43,7 @@ export default function Login() {
     const carregarCidades = async () => {
       try {
         const response = await axios.get(
-          `${import.meta.env.VITE_API_URL || "https://tailorkz-production-eu-amo.up.railway.app"}/api/configuracoes/todas`
+          `${API_URL}/api/configuracoes/todas`
         );
         if (response.data && response.data.length > 0) {
           // --- FILTRO CIRÚRGICO ---
@@ -43,7 +67,7 @@ export default function Login() {
       if (!cidade) return;
       try {
         const response = await axios.get(
-          `${import.meta.env.VITE_API_URL || "https://tailorkz-production-eu-amo.up.railway.app"}/api/configuracoes?cidade=${encodeURIComponent(cidade)}`
+          `${API_URL}/api/configuracoes?cidade=${encodeURIComponent(cidade)}`
         );
         if (response.data && response.data.logoUrl) {
           setLogoDinamica(response.data.logoUrl);
@@ -63,8 +87,15 @@ export default function Login() {
     const storageUser = localStorage.getItem("user_ipora");
     if (storageUser) {
       const user = JSON.parse(storageUser);
-      // Se existir um token válido na memória, vai para o painel
-      if (user && user.token) {
+      // Com cookies HttpOnly nao ha token no localStorage; a sessao e validada
+      // pelo cookie. Aqui basta confirmar que ha um usuario e um perfil valido.
+      if (user && user.id) {
+        // Revalida o perfil: senao um cidadao que entrou por uma falha
+        // antiga continuaria sendo aceito pelo localStorage.
+        if (!podeAcessarPainel(user.perfil)) {
+          localStorage.removeItem("user_ipora");
+          return;
+        }
         navigate("/solicitacoes");
       }
     }
@@ -76,7 +107,7 @@ export default function Login() {
 
     try {
       const response = await axios.post(
-        "https://tailorkz-production-eu-amo.up.railway.app/api/cidadaos/login",
+        `${API_URL}/api/auth/login`,
         {
           telefone: phone.replace(/\D/g, ""),
           senha: password,
@@ -84,10 +115,13 @@ export default function Login() {
         },
       );
 
-      const usuarioLogado = response.data;
+      // O backend devolve { accessToken, refreshToken, expiresIn, usuario } e
+      // seta access_token/refresh_token em cookies HttpOnly. Aqui guardamos
+      // apenas dados NAO sensiveis do usuario (sem token).
+      const { usuario } = response.data;
 
-      // BARREIRA DE SEGURANÇA
-      if (!usuarioLogado.perfil || usuarioLogado.perfil === "CIDADAO") {
+      // BARREIRA DE SEGURANCA
+      if (!podeAcessarPainel(usuario.perfil)) {
         alert(
           "Acesso negado. Apenas funcionários e gestores podem acessar este painel.",
         );
@@ -96,7 +130,7 @@ export default function Login() {
       }
 
       // Guarda os dados dele na memória do navegador
-      localStorage.setItem("user_ipora", JSON.stringify(usuarioLogado));
+      localStorage.setItem("user_ipora", JSON.stringify(usuario));
 
       // Entra no sistema!
       navigate("/solicitacoes");

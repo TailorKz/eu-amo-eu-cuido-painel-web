@@ -1,10 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
 import {
-  LayoutDashboard,
-  Users,
-  MapPin,
-  Settings,
-  LogOut,
   Search,
   Shield,
   UserCog,
@@ -17,6 +12,8 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
+import { API_URL } from "../lib/api";
+import Sidebar from "../components/Sidebar";
 
 interface Usuario {
   id: number;
@@ -32,6 +29,7 @@ interface Setor {
   id: number;
   nome: string;
   icone: string;
+  link?: string;
 }
 
 export default function GestaoPerfis() {
@@ -41,14 +39,6 @@ export default function GestaoPerfis() {
   const isGestor = usuarioLogado.perfil === "GESTOR_SETOR";
   const cidadeAdmin = usuarioLogado.cidade;
   const meuSetor = usuarioLogado.setorAtuacao;
-
-  const logosPorCidade: Record<string, string> = {
-    "Iporã do Oeste": "/logos/logoeuamoipora.png",
-    Itapiranga: "/logos/logoeuamoipora.png",
-    "São Miguel do Oeste": "/logos/logoeuamoipora.png",
-    Tunápolis: "/logos/logoeuamoipora.png",
-  };
-  const logoAtual = logosPorCidade[cidadeAdmin] || "/logos/logoeuamoipora.png";
 
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -84,7 +74,7 @@ export default function GestaoPerfis() {
   const carregarUsuarios = async () => {
     try {
       const response = await axios.get(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/cidadaos/cidade/${cidadeAdmin}`,
+        `${API_URL}/api/cidadaos/cidade/${cidadeAdmin}`,
       );
       setUsuarios(response.data);
     } catch (error) {
@@ -94,11 +84,9 @@ export default function GestaoPerfis() {
     }
   };
 
-  const converterData = (data: string | number[] | undefined | null) => {
+  // A dataCadastro ja vem do backend como String ISO-8601 (CidadaoResumoDTO).
+  const converterData = (data: string | undefined | null) => {
     if (!data) return 0;
-    if (Array.isArray(data)) {
-      return new Date(data[0], data[1] - 1, data[2], data[3] || 0, data[4] || 0).getTime();
-    }
     const parsed = new Date(data).getTime();
     return isNaN(parsed) ? 0 : parsed;
   };
@@ -133,10 +121,21 @@ export default function GestaoPerfis() {
     }
 
     lista.sort((a, b) => {
-      const tempoA = converterData(a.dataCadastro);
-      const tempoB = converterData(b.dataCadastro);
-      if (filtroData === "antigo-novo") return tempoA - tempoB;
-      return tempoB - tempoA;
+      switch (filtroData) {
+        case "antigo-novo":
+          return converterData(a.dataCadastro) - converterData(b.dataCadastro);
+        case "nome-az":
+          return (a.nome || "").localeCompare(b.nome || "", "pt-BR");
+        case "nome-za":
+          return (b.nome || "").localeCompare(a.nome || "", "pt-BR");
+        case "perfil":
+          return (a.perfil || "").localeCompare(b.perfil || "", "pt-BR");
+        case "novo-antigo":
+        case "ultimo-mes":
+        default:
+          // Mais recentes primeiro: DESC por data de cadastro.
+          return converterData(b.dataCadastro) - converterData(a.dataCadastro);
+      }
     });
 
     return lista;
@@ -145,13 +144,17 @@ export default function GestaoPerfis() {
   const carregarSetores = async () => {
     try {
       const response = await axios.get(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/setores?cidade=${cidadeAdmin}`,
+        `${API_URL}/api/setores?cidade=${cidadeAdmin}`,
       );
       setSetoresDaCidade(response.data);
     } catch (error) {
       console.error("Erro ao carregar setores:", error);
     }
   };
+
+  // Setores que são links externos não recebem solicitações, então não podem
+  // ser atribuídos como setor de atuação de funcionários/gestores.
+  const setoresAtuacao = setoresDaCidade.filter((s) => !s.link);
 
   const abrirDetalhes = (usuario: Usuario) => {
     if (!isSuperAdmin && usuario.perfil === "SUPER_ADMIN")
@@ -194,7 +197,7 @@ export default function GestaoPerfis() {
     if (!usuarioSelecionado) return;
     setIsSaving(true);
     try {
-      const url = `https://tailorkz-production-eu-amo.up.railway.app/api/cidadaos/${usuarioSelecionado.id}/perfil`;
+      const url = `${API_URL}/api/cidadaos/${usuarioSelecionado.id}/perfil`;
       
       // Junta o array novamente numa string com vírgulas para o Java
       const setorFinal =
@@ -223,7 +226,7 @@ export default function GestaoPerfis() {
     setIsSaving(true);
     try {
       await axios.put(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/cidadaos/${usuarioSelecionado.id}/bloquear?bloquear=${bloquear}`,
+        `${API_URL}/api/cidadaos/${usuarioSelecionado.id}/bloquear?bloquear=${bloquear}`,
       );
       alert(`Utilizador ${bloquear ? "banido" : "restaurado"} com sucesso!`);
       setUsuarioSelecionado(null);
@@ -242,7 +245,7 @@ export default function GestaoPerfis() {
     setIsSaving(true);
     try {
       await axios.delete(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/cidadaos/admin-excluir/${usuarioSelecionado.id}`,
+        `${API_URL}/api/cidadaos/admin-excluir/${usuarioSelecionado.id}`,
       );
       alert("Conta excluída permanentemente do sistema!");
       setUsuarioSelecionado(null);
@@ -264,7 +267,7 @@ export default function GestaoPerfis() {
     try {
       // Transforma o Array em String e usa o encodeURIComponent para ser seguro enviar pela URL
       const setoresConcatenados = encodeURIComponent(addSetor.join(", "));
-      const url = `https://tailorkz-production-eu-amo.up.railway.app/api/cidadaos/promover-por-telefone?telefone=${addTelefone}&cidade=${cidadeAdmin}&perfil=${addPerfil}&setorAtuacao=${setoresConcatenados}`;
+      const url = `${API_URL}/api/cidadaos/promover-por-telefone?telefone=${addTelefone}&cidade=${cidadeAdmin}&perfil=${addPerfil}&setorAtuacao=${setoresConcatenados}`;
       
       await axios.put(url);
       alert(`O utilizador foi adicionado com sucesso à equipe!`);
@@ -297,59 +300,17 @@ export default function GestaoPerfis() {
     }
   };
 
-  const SidebarContent = () => (
-    <>
-      <div className="p-6 flex flex-col gap-1">
-        <div className="flex justify-center items-center mb-4 mt-2">
-          <img src={logoAtual} alt={`Eu amo ${cidadeAdmin} eu cuido`} className="h-16 w-auto object-contain" />
-        </div>
-        <span className="text-xs font-bold text-gray-400 uppercase tracking-wider text-center">
-          {isSuperAdmin ? "ADMINISTRAÇÃO GERAL" : `SETOR: ${meuSetor}`}
-        </span>
-        <span className="text-sm text-gray-600 font-medium text-center">Olá, {usuarioLogado.nome}</span>
-      </div>
-      <nav className="flex-1 px-4 space-y-2 mt-4">
-        <a href="#" onClick={() => { setMenuMobileAberto(false); navigate("/solicitacoes"); }}
-          className="flex items-center gap-3 p-3 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors">
-          <MapPin size={20} /> Solicitações
-        </a>
-        <a href="#" onClick={() => { setMenuMobileAberto(false); navigate("/dashboard"); }}
-          className="flex items-center gap-3 p-3 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors">
-          <LayoutDashboard size={20} /> Dashboard
-        </a>
-        {(isSuperAdmin || isGestor) && (
-          <a href="#" onClick={() => { setMenuMobileAberto(false); navigate("/perfis"); }}
-            className="flex items-center gap-3 p-3 bg-blue-50 text-primary rounded-lg font-medium transition-colors">
-            <Users size={20} />{isSuperAdmin ? "Gestão de Perfis" : "Meu Setor"}
-          </a>
-        )}
-        {isSuperAdmin && (
-          <a href="#" onClick={(e) => { e.preventDefault(); setMenuMobileAberto(false); navigate("/definicoes"); }}
-            className="flex items-center gap-3 p-3 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors">
-            <Settings size={20} /> Definições
-          </a>
-        )}
-      </nav>
-      <div className="p-4 border-t border-gray-100">
-        <button onClick={() => { localStorage.removeItem("user_ipora"); navigate("/"); }}
-          className="flex items-center gap-3 p-3 text-red-500 hover:bg-red-50 rounded-lg transition-colors w-full">
-          <LogOut size={20} /> Terminar Sessão
-        </button>
-      </div>
-    </>
-  );
-
   return (
     <div className="flex h-screen overflow-hidden bg-gray-100">
       <aside className="hidden md:flex w-64 bg-white shadow-md flex-col z-10">
-        <SidebarContent />
+        <Sidebar activePath="/perfis" onNavigate={() => setMenuMobileAberto(false)} />
       </aside>
 
       {menuMobileAberto && (
         <div className="fixed inset-0 z-40 md:hidden">
           <div className="absolute inset-0 bg-black/50" onClick={() => setMenuMobileAberto(false)} />
           <aside className="absolute left-0 top-0 bottom-0 w-64 bg-white shadow-xl flex flex-col z-50">
-            <SidebarContent />
+            <Sidebar activePath="/perfis" onNavigate={() => setMenuMobileAberto(false)} />
           </aside>
         </div>
       )}
@@ -388,6 +349,9 @@ export default function GestaoPerfis() {
                   >
                     <option value="novo-antigo">Mais recentes primeiro</option>
                     <option value="antigo-novo">Mais antigos primeiro</option>
+                    <option value="nome-az">Nome A-Z</option>
+                    <option value="nome-za">Nome Z-A</option>
+                    <option value="perfil">Perfil</option>
                     <option value="ultimo-mes">Apenas do último mês</option>
                  </select>
               </div>
@@ -539,7 +503,7 @@ export default function GestaoPerfis() {
                         <span className="text-sm text-gray-700 font-medium truncate">{meuSetor}</span>
                       </label>
                     ) : (
-                      setoresDaCidade.map((setor) => (
+                      setoresAtuacao.map((setor) => (
                         <label key={setor.id} className={`flex items-center gap-2 p-3 border rounded-lg cursor-pointer transition-colors ${addSetor.includes(setor.nome) ? 'bg-primary/5 border-primary/30' : 'bg-white border-gray-200 hover:bg-gray-50'}`}>
                           <input 
                             type="checkbox" 
@@ -615,7 +579,7 @@ export default function GestaoPerfis() {
                           <span className="text-sm text-gray-700 font-medium truncate">{meuSetor}</span>
                         </label>
                       ) : (
-                        setoresDaCidade.map((setor) => (
+                        setoresAtuacao.map((setor) => (
                           <label key={setor.id} className={`flex items-center gap-2 p-2 border rounded-lg cursor-pointer transition-colors ${novoSetor.includes(setor.nome) ? 'bg-primary/5 border-primary/30' : 'bg-white border-gray-200 hover:bg-gray-50'}`}>
                             <input 
                               type="checkbox" 

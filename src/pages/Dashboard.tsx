@@ -4,7 +4,6 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell, Legend,
 } from "recharts";
 import {
-  LayoutDashboard, Users, MapPin, Settings, LogOut,
   CalendarDays, TrendingUp, CheckCircle2, Clock, AlertCircle,
   ArrowUpRight, RefreshCw, ChevronRight, X, Menu,
 } from "lucide-react";
@@ -12,6 +11,8 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import type { FiltroData, ModoData } from "../utils/filtroData";
 import { filtroDataInicial, labelFiltroData } from "../utils/filtroData";
+import { API_URL } from "../lib/api";
+import Sidebar from "../components/Sidebar";
 
 
 interface Chamado {
@@ -28,13 +29,6 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; 
 };
 
 const PIE_COLORS = ["#EF4444", "#F59E0B", "#10B981"];
-
-const logosPorCidade: Record<string, string> = {
-  "Iporã do Oeste":      "/logos/logoeuamoipora.png",
-  Itapiranga:            "/logos/logoeuamoipora.png",
-  "São Miguel do Oeste": "/logos/logoeuamoipora.png",
-  Tunápolis:             "/logos/logoeuamoipora.png",
-};
 
 function toLocalDateString(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -180,7 +174,6 @@ export default function Dashboard() {
   const isSuperAdmin = usuarioLogado.perfil === "SUPER_ADMIN";
   const isPrefeito   = usuarioLogado.perfil === "PREFEITO";
   const cidadeAdmin  = usuarioLogado.cidade;
-  const logoAtual    = logosPorCidade[cidadeAdmin] || "/logos/logoeuamoipora.png";
 
   const [todosChamados, setTodosChamados] = useState<Chamado[]>([]);
   const [filtroData, setFiltroData]       = useState<FiltroData>(filtroDataInicial());
@@ -192,9 +185,9 @@ export default function Dashboard() {
   const carregarEstatisticas = async () => {
     setIsLoading(true);
     try {
-      let url = `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/cidade/${cidadeAdmin}`;
+      let url = `${API_URL}/api/solicitacoes/cidade/${cidadeAdmin}`;
       if (!isSuperAdmin && !isPrefeito && usuarioLogado.setorAtuacao) {
-        url = `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/setor/${usuarioLogado.setorAtuacao}?cidade=${cidadeAdmin}`;
+        url = `${API_URL}/api/solicitacoes/setor/${usuarioLogado.setorAtuacao}?cidade=${cidadeAdmin}`;
       }
       const res = await axios.get(url);
       setTodosChamados(res.data);
@@ -270,57 +263,15 @@ export default function Dashboard() {
     });
   };
 
-  const handleLogout = () => { localStorage.removeItem("user_ipora"); navigate("/"); };
   const statusOrdem: string[] = ["PENDENTE", "EM_ANDAMENTO", "RESOLVIDO"];
   const filtroAtivo = filtroData.modo !== "TOTAL";
-
-  interface NavItem { label: string; icon: React.ReactNode; path: string; active?: boolean; }
-  const navItems: NavItem[] = [
-    { label: "Solicitações",    icon: <MapPin size={20} />,          path: "/solicitacoes" },
-    { label: "Dashboard",       icon: <LayoutDashboard size={20} />, path: "/dashboard", active: true },
-    ...(isSuperAdmin ? [
-      { label: "Gestão de Perfis", icon: <Users    size={20} />, path: "/perfis"    },
-      { label: "Definições",       icon: <Settings size={20} />, path: "/definicoes" },
-    ] : []),
-  ];
-
-  // ─── Sidebar — reutilizado em desktop (fixed aside) e mobile (drawer) ───────
-  const SidebarContent = () => (
-    <>
-      <div className="p-6 flex flex-col items-center gap-1 border-b border-gray-100">
-        <img src={logoAtual} alt="Logo" className="h-16 w-auto object-contain mb-2" />
-        <span className="text-xs font-bold text-gray-400 uppercase tracking-wider text-center">
-          {isSuperAdmin ? "ADMINISTRAÇÃO GERAL" : `SETOR: ${usuarioLogado.setorAtuacao}`}
-        </span>
-        <span className="text-sm text-gray-600 font-medium">Olá, {usuarioLogado.nome}</span>
-      </div>
-      <nav className="flex-1 px-4 space-y-1 mt-4">
-        {navItems.map((item) => (
-          <a key={item.path} href="#"
-            onClick={(e) => { e.preventDefault(); setMenuMobileAberto(false); navigate(item.path); }}
-            className={`flex items-center gap-3 p-3 rounded-lg transition-colors text-sm font-medium
-              ${item.active ? "bg-blue-50 text-blue-700" : "text-gray-600 hover:bg-gray-50"}`}
-          >
-            {item.icon} {item.label}
-          </a>
-        ))}
-      </nav>
-      <div className="p-4 border-t border-gray-100">
-        <button onClick={handleLogout}
-          className="flex items-center gap-3 p-3 text-red-500 hover:bg-red-50 rounded-lg transition-colors w-full text-sm font-medium"
-        >
-          <LogOut size={20} /> Terminar Sessão
-        </button>
-      </div>
-    </>
-  );
 
   return (
     <div className="flex h-screen overflow-hidden bg-gray-50">
 
       {/* ── SIDEBAR DESKTOP (md+) ─────────────────────────────────────────── */}
       <aside className="hidden md:flex w-64 bg-white shadow-md flex-col z-10 flex-shrink-0">
-        <SidebarContent />
+        <Sidebar activePath="/dashboard" onNavigate={() => setMenuMobileAberto(false)} />
       </aside>
 
       {/* ── DRAWER MOBILE (<md) ───────────────────────────────────────────── */}
@@ -333,7 +284,7 @@ export default function Dashboard() {
           />
           {/* Painel */}
           <aside className="absolute left-0 top-0 bottom-0 w-64 bg-white shadow-xl flex flex-col z-50">
-            <SidebarContent />
+            <Sidebar activePath="/dashboard" onNavigate={() => setMenuMobileAberto(false)} />
           </aside>
         </div>
       )}

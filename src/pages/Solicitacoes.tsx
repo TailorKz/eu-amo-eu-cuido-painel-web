@@ -1,10 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
-  LayoutDashboard,
   Users,
   MapPin,
-  Settings,
-  LogOut,
   Search,
   X,
   Image as ImageIcon,
@@ -13,6 +10,9 @@ import {
   Filter,
   Send,
   Menu,
+  Pencil,
+  Check,
+  FileDown,
 } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
@@ -20,6 +20,9 @@ import Zoom from "react-medium-image-zoom";
 import "react-medium-image-zoom/dist/styles.css";
 import type { FiltroData } from "../utils/filtroData";
 import { filtroDataInicial, labelFiltroData } from "../utils/filtroData";
+import { API_URL } from "../lib/api";
+import { gerarProtocolo } from "../lib/pdf";
+import Sidebar from "../components/Sidebar";
 
 interface Chamado {
   id: number;
@@ -154,6 +157,38 @@ export default function Solicitacoes() {
   const isSuperAdmin  = usuarioLogado.perfil === "SUPER_ADMIN";
   const isPrefeito    = usuarioLogado.perfil === "PREFEITO";
   const cidadeAdmin   = usuarioLogado.cidade;
+  // Relatorios em PDF: gestor de setor, prefeitos e super admin. Um mesmo
+  // acesso pode ter varios perfis (prefeitos), entao olha a lista inteira.
+  const perfisUsuario: string[] = usuarioLogado.perfis || [usuarioLogado.perfil];
+  const podeGerarRelatorio = perfisUsuario.some((p) =>
+    ["GESTOR_SETOR", "PREFEITO", "SUPER_ADMIN"].includes(p)
+  );
+  const [gerandoProtocolo, setGerandoProtocolo] = useState(false);
+
+  const baixarProtocolo = async (chamado: Chamado) => {
+    setGerandoProtocolo(true);
+    try {
+      await gerarProtocolo(
+        {
+          ...chamado,
+          cidadao: chamado.cidadao
+            ? { nome: chamado.cidadao.nome, telefone: chamado.cidadao.telefone }
+            : null,
+        },
+        cidadeAdmin,
+        API_URL,
+        usuarioLogado.token
+      );
+    } catch (e: any) {
+      alert(
+        e?.response?.status === 403
+          ? "Você não tem permissão para baixar o protocolo desta solicitação."
+          : "Não foi possível gerar o PDF. Tente novamente."
+      );
+    } finally {
+      setGerandoProtocolo(false);
+    }
+  };
   //  NOVO: Atualização Silenciosa do Painel Web
   useEffect(() => {
     const silentRefreshWeb = async () => {
@@ -162,13 +197,13 @@ export default function Solicitacoes() {
 
       try {
         const response = await axios.get(
-          `https://tailorkz-production-eu-amo.up.railway.app/api/cidadaos/${localData.id}/refresh`,
+          `${API_URL}/api/cidadaos/${localData.id}/refresh`,
           { headers: { Authorization: `Bearer ${localData.token}` } }
         );
 
         const newData = response.data;
 
-       
+
         if (localData.perfil !== newData.perfil || localData.setorAtuacao !== newData.setorAtuacao) {
           localStorage.setItem("user_ipora", JSON.stringify(newData));
           window.location.reload(); // Recarrega suavemente para aplicar permissões
@@ -192,7 +227,7 @@ export default function Solicitacoes() {
     if (!usuarioLogado?.id) return;
     try {
       const response = await axios.get(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/nao-lidas/${usuarioLogado.id}`
+        `${API_URL}/api/solicitacoes/nao-lidas/${usuarioLogado.id}`
       );
       setChamadosNovos(response.data.novos || []);
       setChamadosComMensagem(response.data.mensagens || []);
@@ -204,14 +239,6 @@ export default function Solicitacoes() {
   const [mensagens, setMensagens]         = useState<MensagemChat[]>([]);
   const [novaMensagem, setNovaMensagem]   = useState("");
   const [isEnviandoMsg, setIsEnviandoMsg] = useState(false);
-
-  const logosPorCidade: Record<string, string> = {
-    "Iporã do Oeste":      "/logos/logoeuamoipora.png",
-    Itapiranga:            "/logos/logoeuamoipora.png",
-    "São Miguel do Oeste": "/logos/logoeuamoipora.png",
-    Tunápolis:             "/logos/logoeuamoipora.png",
-  };
-  const logoAtual = logosPorCidade[cidadeAdmin] || "/logos/logoeuamoipora.png";
 
   const [termoBusca,   setTermoBusca]   = useState("");
   const [filtroStatus, setFiltroStatus] = useState<string>(locationState.filtroStatus ?? "TODOS");
@@ -225,6 +252,8 @@ export default function Solicitacoes() {
   const [novoStatus,  setNovoStatus]  = useState("");
   const [novoSetor,   setNovoSetor]   = useState("");
   const [novaResposta, setNovaResposta] = useState("");
+  // Resposta ja salva fica em modo leitura ate o gestor pedir edicao.
+  const [editandoResposta, setEditandoResposta] = useState(true);
   const [isSaving,    setIsSaving]    = useState(false);
 
   const chatContainerRef = useRef<HTMLDivElement>(null);
@@ -259,9 +288,9 @@ export default function Solicitacoes() {
 
   const carregarChamados = async () => {
     try {
-      let url = `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/cidade/${cidadeAdmin}`;
+      let url = `${API_URL}/api/solicitacoes/cidade/${cidadeAdmin}`;
       if (!isSuperAdmin && !isPrefeito && usuarioLogado.setorAtuacao) {
-        url = `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/setor/${usuarioLogado.setorAtuacao}?cidade=${cidadeAdmin}`;
+        url = `${API_URL}/api/solicitacoes/setor/${usuarioLogado.setorAtuacao}?cidade=${cidadeAdmin}`;
       }
       const response = await axios.get(url);
       const ordenados = response.data.sort((a: Chamado, b: Chamado) =>
@@ -278,7 +307,7 @@ export default function Solicitacoes() {
   const carregarSetores = async () => {
     try {
       const response = await axios.get(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/setores?cidade=${cidadeAdmin}`
+        `${API_URL}/api/setores?cidade=${cidadeAdmin}`
       );
       setSetoresDaCidade(response.data);
     } catch (error) {
@@ -334,7 +363,7 @@ export default function Solicitacoes() {
 
   const getImagemUrl = (urlOriginal?: string) => {
     if (!urlOriginal) return null;
-    return urlOriginal.replace("file:///C:/ipora_imagens/", "https://tailorkz-production-eu-amo.up.railway.app/imagens/");
+    return urlOriginal.replace("file:///C:/ipora_imagens/", `${API_URL}/imagens/`);
   };
 
   const abrirDetalhes = async (chamado: Chamado) => {
@@ -342,13 +371,14 @@ export default function Solicitacoes() {
     setNovoStatus(chamado.status);
     setNovoSetor(chamado.categoria);
     setNovaResposta(chamado.resposta || "");
+    setEditandoResposta(!chamado.resposta);
     carregarMensagens(chamado.id);
 
     // Marca como lido e tira os selos visualmente na mesma hora
     if (usuarioLogado?.id) {
       try {
         await axios.post(
-          `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/${chamado.id}/marcar-lido/${usuarioLogado.id}`
+          `${API_URL}/api/solicitacoes/${chamado.id}/marcar-lido/${usuarioLogado.id}`
         );
         setChamadosNovos((prev) => prev.filter((id) => id !== chamado.id));
         setChamadosComMensagem((prev) => prev.filter((id) => id !== chamado.id));
@@ -361,7 +391,7 @@ export default function Solicitacoes() {
   const carregarMensagens = async (solicitacaoId: number) => {
     try {
       const response = await axios.get(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/${solicitacaoId}/mensagens`
+        `${API_URL}/api/solicitacoes/${solicitacaoId}/mensagens`
       );
       setMensagens(response.data);
     } catch (error) {
@@ -382,7 +412,7 @@ export default function Solicitacoes() {
     setIsEnviandoMsg(true);
     try {
       await axios.post(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/${chamadoSelecionado.id}/mensagens`,
+        `${API_URL}/api/solicitacoes/${chamadoSelecionado.id}/mensagens`,
         null,
         { params: { texto: novaMensagem, remetente: "PREFEITURA" } }
       );
@@ -401,11 +431,15 @@ export default function Solicitacoes() {
     setIsSaving(true);
     try {
       const formData = new FormData();
-      formData.append("status", novoStatus.replace(" ", "_"));
+      // Os values do select ja usam os valores canonicos do banco
+      // (EM_ANDAMENTO com underscore), entao nao ha mais replace aqui.
+      if (novoStatus) {
+        formData.append("status", novoStatus);
+      }
       formData.append("categoria", novoSetor);
       formData.append("resposta", novaResposta);
       await axios.put(
-        `https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/${chamadoSelecionado.id}/atualizar-com-foto`,
+        `${API_URL}/api/solicitacoes/${chamadoSelecionado.id}/atualizar-com-foto`,
         formData,
         { headers: { "Content-Type": "multipart/form-data" } }
       );
@@ -425,7 +459,7 @@ export default function Solicitacoes() {
     if (!window.confirm("PERIGO: Tem a certeza absoluta que deseja apagar este reporte?")) return;
     setIsSaving(true);
     try {
-      await axios.delete(`https://tailorkz-production-eu-amo.up.railway.app/api/solicitacoes/${chamadoSelecionado.id}`);
+      await axios.delete(`${API_URL}/api/solicitacoes/${chamadoSelecionado.id}`);
       alert("Solicitação excluída permanentemente!");
       setChamadoSelecionado(null);
       carregarChamados();
@@ -436,8 +470,6 @@ export default function Solicitacoes() {
       setIsSaving(false);
     }
   };
-
-  const handleLogout = () => { localStorage.removeItem("user_ipora"); navigate("/"); };
 
   const limparTodosFiltros = () => {
     setFiltroStatus("TODOS");
@@ -454,76 +486,18 @@ export default function Solicitacoes() {
 
   const filtroDataAtivo = filtroData.modo !== "TOTAL";
 
-  // ─── Sidebar compartilhado ────────────────────────────────────────────────
-  const SidebarContent = () => {
-    const totalNotificacoes = chamadosNovos.length + chamadosComMensagem.length;
-    
-    return (
-    <>
-      <div className="p-6 flex flex-col gap-1">
-        <div className="flex justify-center items-center mb-4 mt-2">
-          <img src={logoAtual} alt={`Eu amo ${cidadeAdmin} eu cuido`} className="h-16 w-auto object-contain" />
-        </div>
-        <span className="text-xs font-bold text-gray-400 uppercase tracking-wider text-center">
-          {isSuperAdmin ? "ADMINISTRAÇÃO GERAL" : `SETOR: ${usuarioLogado.setorAtuacao}`}
-        </span>
-        <span className="text-sm text-gray-600 font-medium text-center">Olá, {usuarioLogado.nome}</span>
-      </div>
-      <nav className="flex-1 px-4 space-y-2 mt-2">
-        <a href="#"
-          onClick={(e) => { e.preventDefault(); limparTodosFiltros(); setMenuMobileAberto(false); navigate("/solicitacoes", { replace: true }); }}
-          className="flex items-center justify-between p-3 bg-blue-50 text-primary rounded-lg font-medium transition-colors"
-        >
-          <div className="flex items-center gap-3">
-            <MapPin size={20} /> Solicitações
-          </div>
-          {/* A Bolinha de Total de Notificações */}
-          {totalNotificacoes > 0 && (
-            <span className="bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-sm">
-              {totalNotificacoes}
-            </span>
-          )}
-        </a>
-        <a href="#"
-          onClick={(e) => { e.preventDefault(); setMenuMobileAberto(false); navigate("/dashboard"); }}
-          className="flex items-center gap-3 p-3 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors"
-        >
-          <LayoutDashboard size={20} /> Dashboard
-        </a>
-        {isSuperAdmin && (
-          <>
-            <a href="#"
-              onClick={(e) => { e.preventDefault(); setMenuMobileAberto(false); navigate("/perfis"); }}
-              className="flex items-center gap-3 p-3 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors"
-            >
-              <Users size={20} /> Gestão de Perfis
-            </a>
-            <a href="#"
-              onClick={(e) => { e.preventDefault(); setMenuMobileAberto(false); navigate("/definicoes"); }}
-              className="flex items-center gap-3 p-3 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors"
-            >
-              <Settings size={20} /> Definições
-            </a>
-          </>
-        )}
-      </nav>
-      <div className="p-4 border-t border-gray-100">
-        <button onClick={handleLogout}
-          className="flex items-center gap-3 p-3 text-red-500 hover:bg-red-50 rounded-lg transition-colors w-full"
-        >
-          <LogOut size={20} /> Terminar Sessão
-        </button>
-      </div>
-    </>
-    );
-  };
+  const totalNotificacoes = chamadosNovos.length + chamadosComMensagem.length;
 
   return (
     <div className="flex h-screen overflow-hidden bg-gray-100">
 
       {/* ── SIDEBAR DESKTOP ──────────────────────────────────────────────── */}
       <aside className="hidden md:flex w-64 bg-white shadow-md flex-col z-10">
-        <SidebarContent />
+        <Sidebar
+          activePath="/solicitacoes"
+          totalNotificacoes={totalNotificacoes}
+          onNavigate={() => setMenuMobileAberto(false)}
+        />
       </aside>
 
       {/* ── DRAWER MOBILE ────────────────────────────────────────────────── */}
@@ -531,7 +505,11 @@ export default function Solicitacoes() {
         <div className="fixed inset-0 z-40 md:hidden">
           <div className="absolute inset-0 bg-black/50" onClick={() => setMenuMobileAberto(false)} />
           <aside className="absolute left-0 top-0 bottom-0 w-64 bg-white shadow-xl flex flex-col z-50">
-            <SidebarContent />
+            <Sidebar
+              activePath="/solicitacoes"
+              totalNotificacoes={totalNotificacoes}
+              onNavigate={() => setMenuMobileAberto(false)}
+            />
           </aside>
         </div>
       )}
@@ -688,7 +666,7 @@ export default function Solicitacoes() {
                   chamadosFiltrados.map((chamado) => {
                     const isNovo = chamadosNovos.includes(chamado.id);
                     const temMensagem = chamadosComMensagem.includes(chamado.id);
-                    
+
                     return (
                     <tr key={chamado.id} onClick={() => abrirDetalhes(chamado)}
                       className={`cursor-pointer transition-colors ${isNovo || temMensagem ? "bg-blue-50/40 hover:bg-blue-50" : "hover:bg-gray-50"}`}
@@ -732,7 +710,7 @@ export default function Solicitacoes() {
             chamadosFiltrados.map((chamado) => {
               const isNovo = chamadosNovos.includes(chamado.id);
               const temMensagem = chamadosComMensagem.includes(chamado.id);
-              
+
               return (
               <button
                 key={chamado.id}
@@ -834,6 +812,16 @@ export default function Solicitacoes() {
                         }&t=&z=16&ie=UTF8&iwloc=&output=embed`}
                       />
                     </div>
+                    {podeGerarRelatorio && (
+                      <button
+                        onClick={() => baixarProtocolo(chamadoSelecionado)}
+                        disabled={gerandoProtocolo}
+                        className="mt-3 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-primary text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+                      >
+                        <FileDown size={18} />
+                        {gerandoProtocolo ? "Gerando PDF..." : "Baixar protocolo (PDF)"}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -913,7 +901,7 @@ export default function Solicitacoes() {
                           className="w-full p-2.5 sm:p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-primary outline-none text-sm"
                         >
                           <option value="PENDENTE">Pendente</option>
-                          <option value="EM ANDAMENTO">Em Andamento</option>
+                          <option value="EM_ANDAMENTO">Em Andamento</option>
                           <option value="RESOLVIDO">Resolvido</option>
                         </select>
                       </div>
@@ -928,10 +916,35 @@ export default function Solicitacoes() {
                       </div>
                     </div>
                     <div>
-                      <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1.5 sm:mb-2">Resposta Oficial</label>
-                      <textarea rows={3} value={novaResposta} onChange={(e) => setNovaResposta(e.target.value)}
-                        className="w-full p-2.5 sm:p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-primary outline-none resize-none text-sm"
-                      />
+                      <div className="flex items-center justify-between mb-1.5 sm:mb-2">
+                        <label className="block text-xs sm:text-sm font-medium text-gray-700">Resposta Oficial</label>
+                        <button
+                          onClick={() => setEditandoResposta((v) => !v)}
+                          title={editandoResposta ? "Concluir edição" : "Editar resposta"}
+                          aria-label={editandoResposta ? "Concluir edição" : "Editar resposta"}
+                          className={`p-1.5 rounded-lg transition-colors ${
+                            editandoResposta
+                              ? "text-green-600 hover:bg-green-50"
+                              : "text-gray-500 hover:bg-gray-200"
+                          }`}
+                        >
+                          {editandoResposta ? <Check size={16} /> : <Pencil size={14} />}
+                        </button>
+                      </div>
+                      {editandoResposta || !novaResposta ? (
+                        <textarea rows={3} value={novaResposta} onChange={(e) => setNovaResposta(e.target.value)}
+                          placeholder="Sem resposta oficial registada."
+                          className="w-full p-2.5 sm:p-3 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-primary outline-none resize-none text-sm"
+                        />
+                      ) : (
+                        <div
+                          onClick={() => setEditandoResposta(true)}
+                          title="Clique para editar"
+                          className="w-full p-2.5 sm:p-3 bg-gray-100 border border-gray-200 rounded-lg cursor-text transition-colors hover:bg-gray-50"
+                        >
+                          <p className="text-sm text-gray-500 whitespace-pre-wrap break-words">{novaResposta}</p>
+                        </div>
+                      )}
                     </div>
                   </div>
 
