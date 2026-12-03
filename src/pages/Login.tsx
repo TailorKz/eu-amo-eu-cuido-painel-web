@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react"; // <-- Adicionado useEffect aqui
-import { Lock, Phone, MapPin } from "lucide-react"; 
+import { Lock, Phone, MapPin, MessageSquare } from "lucide-react"; 
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API_URL } from "../lib/api";
@@ -27,12 +27,55 @@ const normalizarPerfil = (perfil?: string | null) =>
 const podeAcessarPainel = (perfil?: string | null) =>
   PERFIS_DO_PAINEL.includes(normalizarPerfil(perfil));
 
+// Etapas do login: senha normal, escolha do canal do OTP e digitacao do codigo.
+type Etapa = "senha" | "escolhaCanal" | "codigo";
+type CanalOtp = "WHATSAPP" | "SMS";
+
+// Mensagens genericas: nao revelam se o usuario existe, esta bloqueado etc.
+const MSG_OTP_ENVIO = "Não foi possível enviar o código. Verifique os dados e tente novamente.";
+const MSG_OTP_INVALIDO = "Código inválido ou expirado.";
+const MSG_OTP_LIMITE_ENVIO = "Muitas tentativas. Aguarde antes de pedir um novo código.";
+const MSG_OTP_LIMITE_VALIDACAO = "Muitas tentativas. Aguarde 15 minutos e tente novamente.";
+const MSG_ACESSO_NEGADO = "Acesso negado. Apenas funcionários e gestores podem acessar este painel.";
+
+const COOLDOWN_REENVIO_SEGUNDOS = 60;
+
+const statusDoErro = (error: unknown) =>
+  axios.isAxiosError(error) ? error.response?.status : undefined;
+
+// Texto da mensagem devolvida pelo backend (normalizado para comparacao)
+const textoDoErro = (error: unknown) => {
+  if (!axios.isAxiosError(error)) return "";
+  const data = error.response?.data;
+  const texto =
+    typeof data === "string" ? data : data?.message ?? data?.erro ?? "";
+  return String(texto)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+};
+
 export default function Login() {
   const navigate = useNavigate();
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [cidade, setCidade] = useState(""); // <-- Agora começa vazio para forçar a escolha
   const [isLoading, setIsLoading] = useState(false);
+  const [isValidando, setIsValidando] = useState(false); // validacao previa do OTP
+
+  // ESTADOS DO LOGIN SEM SENHA (OTP)
+  const [etapa, setEtapa] = useState<Etapa>("senha");
+  const [canal, setCanal] = useState<CanalOtp>("WHATSAPP");
+  const [codigo, setCodigo] = useState("");
+  const [cooldown, setCooldown] = useState(0); // segundos até poder reenviar
+  const [mensagemOtp, setMensagemOtp] = useState<string | null>(null);
+  const [erroOtp, setErroOtp] = useState<string | null>(null);
+
+  // ERROS INLINE (por campo e geral)
+  const [erroTelefone, setErroTelefone] = useState<string | null>(null);
+  const [erroSenha, setErroSenha] = useState<string | null>(null);
+  const [erroCidade, setErroCidade] = useState<string | null>(null);
+  const [erroGeral, setErroGeral] = useState<string | null>(null);
 
   // ESTADOS DINÂMICOS
   const [cidadesAtendidas, setCidadesAtendidas] = useState<string[]>([]);
@@ -101,8 +144,166 @@ export default function Login() {
     }
   }, [navigate]);
 
+  // Contagem regressiva do botao "Reenviar codigo"
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+
+  const limparMensagensOtp = () => {
+    setErroOtp(null);
+    setMensagemOtp(null);
+  };
+
+  const limparErros = () => {
+    setErroTelefone(null);
+    setErroSenha(null);
+    setErroCidade(null);
+    setErroGeral(null);
+  };
+
+  const voltarParaSenha = () => {
+    limparMensagensOtp();
+    limparErros();
+    setCodigo("");
+    setEtapa("senha");
+  };
+
+  // Validacao previa: confere usuario, bloqueio e perfil antes de enviar OTP.
+  // Retorna true somente se o backend responder 200. Em caso de erro, mostra
+  // a mensagem inline correspondente e retorna false.
+  const validarUsuarioPreOtp = async (): Promise<boolean> => {
+    limparMensagensOtp();
+    limparErros();
+    setIsValidando(true);
+
+    try {
+      await axios.post(`${API_URL}/api/auth/login-otp/validar-usuario`, {
+        telefone: phone.replace(/\D/g, ""),
+        cidade: cidade,
+      });
+      return true;
+    } catch (error) {
+      console.error(error);
+      const status = statusDoErro(error);
+      const texto = textoDoErro(error);
+
+      if (status === 404) {
+        setErroTelefone("Número não encontrado nesta cidade");
+      } else if (status === 403 && texto.includes("bloque")) {
+        setErroGeral("Usuário bloqueado. Contate o administrador.");
+      } else if (status === 403 && texto.includes("acesso")) {
+        setErroGeral("Este número não tem acesso ao painel administrativo.");
+      } else if (status === 429) {
+        setErroGeral("Muitas tentativas. Aguarde 1 hora.");
+      } else {
+        setErroGeral("Erro ao validar. Tente novamente.");
+      }
+      return false;
+    } finally {
+      setIsValidando(false);
+    }
+  };
+
+  // Fluxo do "Enviar codigo": valida o usuario e so entao envia o OTP
+  const validarEEnviarOtp = async () => {
+    const valido = await validarUsuarioPreOtp();
+    if (!valido) return;
+    await solicitarOtp();
+  };
+
+  // Solicita o envio do codigo (usado no "Enviar codigo" e no "Reenviar codigo")
+  const solicitarOtp = async () => {
+    limparMensagensOtp();
+    limparErros();
+    setIsLoading(true);
+
+    try {
+      await axios.post(`${API_URL}/api/auth/login-otp/solicitar`, {
+        telefone: phone.replace(/\D/g, ""),
+        cidade: cidade,
+        canal: canal,
+      });
+
+      setCodigo("");
+      setEtapa("codigo");
+      setCooldown(COOLDOWN_REENVIO_SEGUNDOS);
+      setMensagemOtp("Código enviado! Verifique seu WhatsApp/SMS");
+    } catch (error) {
+      console.error(error);
+      setErroOtp(
+        statusDoErro(error) === 429 ? MSG_OTP_LIMITE_ENVIO : MSG_OTP_ENVIO,
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Valida o codigo OTP e, se correto, entra igual ao login com senha
+  const validarOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    limparMensagensOtp();
+    limparErros();
+    setIsLoading(true);
+
+    try {
+      const response = await axios.post(
+        `${API_URL}/api/auth/login-otp/validar`,
+        {
+          telefone: phone.replace(/\D/g, ""),
+          cidade: cidade,
+          codigo: codigo,
+        },
+      );
+
+      const { usuario } = response.data;
+
+      // BARREIRA DE SEGURANCA (mesma regra do login com senha)
+      if (!podeAcessarPainel(usuario.perfil)) {
+        // O backend ja gravou os cookies de sessao: remove-os com logout.
+        try {
+          await axios.post(`${API_URL}/api/auth/logout`);
+        } catch (logoutError) {
+          console.error(logoutError);
+        }
+        localStorage.removeItem("user_ipora");
+        setCodigo("");
+        setEtapa("senha");
+        setErroGeral(MSG_ACESSO_NEGADO);
+        return;
+      }
+
+      localStorage.setItem("user_ipora", JSON.stringify(usuario));
+      navigate("/solicitacoes");
+    } catch (error) {
+      console.error(error);
+      const status = statusDoErro(error);
+      if (status === 403) {
+        setErroGeral("Usuário bloqueado. Contate o administrador.");
+      } else {
+        setErroOtp(
+          status === 429 ? MSG_OTP_LIMITE_VALIDACAO : MSG_OTP_INVALIDO,
+        );
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Despacha o submit do formulario conforme a etapa atual
+  const handleSubmit = (e: React.FormEvent) => {
+    if (etapa === "codigo") return validarOtp(e);
+    if (etapa === "escolhaCanal") {
+      e.preventDefault();
+      return validarEEnviarOtp();
+    }
+    return handleLogin(e);
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    limparErros();
     setIsLoading(true);
 
     try {
@@ -122,9 +323,7 @@ export default function Login() {
 
       // BARREIRA DE SEGURANCA
       if (!podeAcessarPainel(usuario.perfil)) {
-        alert(
-          "Acesso negado. Apenas funcionários e gestores podem acessar este painel.",
-        );
+        setErroGeral(MSG_ACESSO_NEGADO);
         setIsLoading(false);
         return;
       }
@@ -136,9 +335,14 @@ export default function Login() {
       navigate("/solicitacoes");
     } catch (error) {
       console.error(error);
-      alert(
-        "Login falhou! Verifique a cidade, o seu número e a palavra-passe.",
-      );
+      const status = statusDoErro(error);
+      if (status === 401) {
+        setErroSenha("Senha incorreta");
+      } else if (status === 403) {
+        setErroGeral("Usuário bloqueado. Contate o administrador.");
+      } else {
+        setErroGeral("Erro ao fazer login. Tente novamente.");
+      }
     } finally {
       setIsLoading(false);
     }
@@ -185,7 +389,17 @@ export default function Login() {
             </p>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            {/* ERRO GERAL (acesso negado, bloqueio, falha de login) */}
+            {erroGeral && (
+              <div
+                role="alert"
+                className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-4 animate-in fade-in"
+              >
+                {erroGeral}
+              </div>
+            )}
+
             {/* SELEÇÃO DA CIDADE */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -197,9 +411,14 @@ export default function Login() {
                 </div>
                 <select
                   value={cidade}
-                  onChange={(e) => setCidade(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all appearance-none"
+                  onChange={(e) => {
+                    setCidade(e.target.value);
+                    setErroCidade(null);
+                  }}
+                  className={`w-full pl-10 pr-4 py-3 bg-gray-50 border rounded-xl focus:ring-2 focus:border-transparent outline-none transition-all duration-200 appearance-none disabled:opacity-60 ${erroCidade ? "border-red-500 focus:border-red-500 focus:ring-red-500" : "border-gray-200 focus:ring-blue-500"}`}
+                  aria-invalid={!!erroCidade}
                   required
+                  disabled={etapa === "codigo"}
                 >
                   <option value="">Selecione sua cidade</option>
                   {cidadesAtendidas.map((item) => (
@@ -225,6 +444,9 @@ export default function Login() {
                   </svg>
                 </div>
               </div>
+              {erroCidade && (
+                <p className="text-red-500 text-sm mt-1 animate-in fade-in">{erroCidade}</p>
+              )}
             </div>
 
             <div>
@@ -237,41 +459,173 @@ export default function Login() {
                 </div>
                 <input
                   type="text"
-                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-primary focus:border-primary outline-none transition-all"
+                  className={`w-full pl-10 pr-4 py-3 border rounded-xl focus:ring-2 outline-none transition-all duration-200 ${erroTelefone ? "border-red-500 focus:border-red-500 focus:ring-red-500" : "border-gray-300 focus:ring-primary focus:border-primary"}`}
                   placeholder="(00) 00000-0000"
                   value={phone}
-                  onChange={handlePhoneChange}
+                  onChange={(e) => {
+                    handlePhoneChange(e);
+                    setErroTelefone(null);
+                  }}
                   required
+                  disabled={etapa === "codigo"}
+                  aria-invalid={!!erroTelefone}
                 />
               </div>
+              {erroTelefone && (
+                <p className="text-red-500 text-sm mt-1 animate-in fade-in">{erroTelefone}</p>
+              )}
             </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Palavra-passe
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Lock className="h-5 w-5 text-gray-400" />
+            {/* PALAVRA-PASSE: so aparece na etapa de login com senha */}
+            {etapa === "senha" && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Palavra-passe
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <Lock className="h-5 w-5 text-gray-400" />
+                  </div>
+                  <input
+                    type="password"
+                    className={`w-full pl-10 pr-4 py-3 border rounded-xl focus:ring-2 outline-none transition-all duration-200 ${erroSenha ? "border-red-500 focus:border-red-500 focus:ring-red-500" : "border-gray-300 focus:ring-primary focus:border-primary"}`}
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setErroSenha(null);
+                    }}
+                    required={etapa === "senha"}
+                    aria-invalid={!!erroSenha}
+                  />
                 </div>
-                <input
-                  type="password"
-                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-primary focus:border-primary outline-none transition-all"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
+                {erroSenha && (
+                  <p className="text-red-500 text-sm mt-1 animate-in fade-in">{erroSenha}</p>
+                )}
               </div>
-            </div>
+            )}
 
+            {/* ESCOLHA DO CANAL (SMS / WHATSAPP) */}
+            {etapa === "escolhaCanal" && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Enviar código por
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <MessageSquare className="h-5 w-5 text-gray-400" />
+                  </div>
+                  <select
+                    value={canal}
+                    onChange={(e) => setCanal(e.target.value as CanalOtp)}
+                    className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all appearance-none"
+                  >
+                    <option value="WHATSAPP">WhatsApp</option>
+                    <option value="SMS">SMS</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {/* CODIGO OTP (4 digitos) */}
+            {etapa === "codigo" && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Código de verificação
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <Lock className="h-5 w-5 text-gray-400" />
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={4}
+                    pattern="\d{4}"
+                    className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-primary focus:border-primary outline-none transition-all tracking-widest"
+                    placeholder="0000"
+                    value={codigo}
+                    onChange={(e) =>
+                      setCodigo(e.target.value.replace(/\D/g, "").slice(0, 4))
+                    }
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* MENSAGENS DO FLUXO OTP */}
+            {erroOtp && (
+              <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+                {erroOtp}
+              </p>
+            )}
+            {mensagemOtp && (
+              <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+                {mensagemOtp}
+              </p>
+            )}
+
+            {/* BOTAO PRINCIPAL (muda conforme a etapa) */}
             <button
               type="submit"
-              disabled={isLoading}
+              disabled={isLoading || isValidando}
               className="w-full bg-primary hover:bg-primaryDark text-white font-bold py-3 px-4 rounded-xl transition-colors duration-300 mt-2 shadow-lg shadow-blue-200 disabled:opacity-70"
             >
-              {isLoading ? "A verificar..." : "Entrar no Sistema"}
+              {etapa === "senha" &&
+                (isLoading ? "A verificar..." : "Entrar no Sistema")}
+              {etapa === "escolhaCanal" &&
+                (isValidando
+                  ? "A validar..."
+                  : isLoading
+                    ? "A enviar..."
+                    : "Enviar código")}
+              {etapa === "codigo" &&
+                (isLoading ? "A verificar..." : "Validar código")}
             </button>
+
+            {/* LINK PARA LOGIN SEM SENHA */}
+            {etapa === "senha" && (
+              <button
+                type="button"
+                onClick={() => {
+                  limparMensagensOtp();
+                  limparErros();
+                  setEtapa("escolhaCanal");
+                }}
+                disabled={isLoading}
+                className="w-full text-sm text-primary hover:text-primaryDark font-medium transition-colors disabled:opacity-70"
+              >
+                Entrar sem senha (via SMS/WhatsApp)
+              </button>
+            )}
+
+            {/* VOLTAR (escolha de canal e codigo) */}
+            {etapa !== "senha" && (
+              <button
+                type="button"
+                onClick={voltarParaSenha}
+                disabled={isLoading}
+                className="w-full text-sm text-gray-500 hover:text-gray-700 font-medium transition-colors disabled:opacity-70"
+              >
+                Voltar
+              </button>
+            )}
+
+            {/* REENVIAR CODIGO (libera 60s apos o primeiro envio) */}
+            {etapa === "codigo" && (
+              <button
+                type="button"
+                onClick={solicitarOtp}
+                disabled={isLoading || cooldown > 0}
+                className="w-full text-sm text-primary hover:text-primaryDark font-medium transition-colors disabled:text-gray-400 disabled:cursor-not-allowed"
+              >
+                {cooldown > 0
+                  ? `Reenviar código (${cooldown}s)`
+                  : "Reenviar código"}
+              </button>
+            )}
           </form>
         </div>
       </div>
