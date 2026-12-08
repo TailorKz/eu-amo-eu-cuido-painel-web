@@ -1,5 +1,7 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
+import { useInatividade } from "./hooks/useInatividade";
+import ModalInatividade from "./components/ModalInatividade";
 import type { ReactNode } from "react";
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios";
 import Login from "./pages/Login";
@@ -9,6 +11,8 @@ import GestaoPerfis from "./pages/GestaoPerfis";
 import Definicoes from "./pages/Definicoes";
 import Relatorios from "./pages/Relatorios";
 import Manutencao from "./pages/Manutencao";
+import Termos from "./pages/Termos";
+import Privacidade from "./pages/Privacidade";
 import { API_URL } from "./lib/api";
 
 // O painel autentica por cookies HttpOnly (setados pelo backend no login). Nao
@@ -21,9 +25,8 @@ type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean };
 // - 401: tenta renovar a sessao via /api/auth/refresh (cookie refresh_token).
 //   Se conseguir, refaz a requisicao original; se falhar, limpa o localStorage
 //   e redireciona para a tela de login ("/").
-// - 403: se houver usuario logado (user_ipora no localStorage), limpa o
-//   localStorage e redireciona para "/". Endpoints de autenticacao sao ignorados.
-//   (Mantido ate o backend passar a responder 401 quando o token expira.)
+// - 403: nao e tratado aqui (forbidden, nao sessao expirada). A rejeicao segue
+//   para o chamador sem logout.
 axios.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
@@ -36,15 +39,6 @@ axios.interceptors.response.use(
       url.includes("/api/auth/login") ||
       url.includes("/api/auth/refresh") ||
       url.includes("/api/auth/logout");
-
-    if (status === 403) {
-      const usuarioLogado = localStorage.getItem("user_ipora");
-      if (!endpointAuth && usuarioLogado) {
-        localStorage.removeItem("user_ipora");
-        window.location.href = "/";
-      }
-      return Promise.reject(error);
-    }
 
     if (!original || status !== 401 || original._retry || endpointAuth) {
       return Promise.reject(error);
@@ -94,6 +88,45 @@ function PrivateRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+// Monitor de inatividade: so e montado com usuario logado. O hook nao pode ser
+// chamado condicionalmente no App, entao fica neste componente interno, que
+// reavalia o login a cada troca de rota (o login navega sem re-renderizar o App).
+function MonitorInatividade() {
+  useLocation();
+  const logado = !!lerUsuarioLogado();
+
+  if (!logado) return null;
+
+  return <MonitorInatividadeAtivo />;
+}
+
+function MonitorInatividadeAtivo() {
+  const fazerLogout = async () => {
+    try {
+      await axios.post(`${API_URL}/api/auth/logout`);
+    } catch (error) {
+      console.error("Erro ao realizar logout por inatividade:", error);
+    } finally {
+      localStorage.removeItem("user_ipora");
+      window.location.href = "/";
+    }
+  };
+
+  const { mostrarAviso, tempoRestante, cancelarInatividade } = useInatividade({
+    tempoInatividadeMin: 30,
+    tempoAvisoSeg: 30,
+    onInatividade: fazerLogout,
+  });
+
+  return (
+    <ModalInatividade
+      aberto={mostrarAviso}
+      tempoRestante={tempoRestante}
+      onContinuar={cancelarInatividade}
+    />
+  );
+}
+
 function App() {
   const [emManutencao, setEmManutencao] = useState(false);
   const [mensagemManutencao, setMensagemManutencao] = useState(MENSAGEM_PADRAO);
@@ -135,8 +168,11 @@ function App() {
 
   return (
     <BrowserRouter>
+      <MonitorInatividade />
       <Routes>
         <Route path="/" element={<Login />} />
+        <Route path="/termos" element={<Termos />} />
+        <Route path="/privacidade" element={<Privacidade />} />
         <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
         <Route path="/solicitacoes" element={<PrivateRoute><Solicitacoes /></PrivateRoute>} />
         <Route path="/perfis" element={<PrivateRoute><GestaoPerfis /></PrivateRoute>} />

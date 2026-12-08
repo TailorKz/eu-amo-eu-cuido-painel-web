@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react"; // <-- Adicionado useEffect aqui
 import { Lock, Phone, MapPin, MessageSquare } from "lucide-react"; 
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API_URL } from "../lib/api";
 
@@ -627,6 +627,17 @@ export default function Login() {
               </button>
             )}
           </form>
+
+          {/* LINKS LEGAIS (discretos) */}
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-gray-400">
+            <Link to="/termos" className="hover:text-primary hover:underline transition-colors">
+              Termos de Uso
+            </Link>
+            <span aria-hidden="true">•</span>
+            <Link to="/privacidade" className="hover:text-primary hover:underline transition-colors">
+              Política de Privacidade
+            </Link>
+          </div>
         </div>
       </div>
     </div>
