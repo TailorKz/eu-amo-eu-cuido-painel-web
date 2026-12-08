@@ -144,6 +144,16 @@ export default function Login() {
     }
   }, [navigate]);
 
+  // Motivo de redirecionamento definido pelo interceptor global (ex.: conta
+  // bloqueada pela administracao). Exibe uma unica vez e limpa o marcador.
+  useEffect(() => {
+    const motivo = sessionStorage.getItem("motivo_sessao");
+    if (motivo) {
+      setErroGeral(motivo);
+      sessionStorage.removeItem("motivo_sessao");
+    }
+  }, []);
+
   // Contagem regressiva do botao "Reenviar codigo"
   useEffect(() => {
     if (cooldown <= 0) return;

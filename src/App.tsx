@@ -19,41 +19,151 @@ import { API_URL } from "./lib/api";
 // ha mais Authorization header manual nem token no localStorage.
 axios.defaults.withCredentials = true;
 
-type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean };
+type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean; _retry403?: boolean };
+
+// ---------------------------------------------------------------------------
+// Renovacao de sessao com "single-flight": varias chamadas 401/403 simultaneas
+// compartilham a MESMA promessa de refresh, evitando rotacionar o refresh token
+// em paralelo (o que invalidaria as demais e derrubaria a sessao).
+// ---------------------------------------------------------------------------
+let refreshEmAndamento: Promise<boolean> | null = null;
+
+function renovarSessao(): Promise<boolean> {
+  if (!refreshEmAndamento) {
+    refreshEmAndamento = axios
+      .post(`${API_URL}/api/auth/refresh`)
+      .then(() => true)
+      .catch(() => false)
+      .finally(() => {
+        refreshEmAndamento = null;
+      });
+  }
+  return refreshEmAndamento;
+}
+
+// ---------------------------------------------------------------------------
+// Notificacao global de acesso negado (403 persistente apos o refresh).
+// O interceptor roda fora do React, entao apenas emite o evento; o componente
+// <Notificacao403 /> se inscreve e exibe o aviso visual.
+// ---------------------------------------------------------------------------
+type ForbiddenListener = (mensagem: string) => void;
+const forbiddenListeners = new Set<ForbiddenListener>();
+
+function emitirAcessoNegado(mensagem: string) {
+  forbiddenListeners.forEach((listener) => listener(mensagem));
+}
+
+function encerrarSessao() {
+  localStorage.removeItem("user_ipora");
+  window.location.href = "/";
+}
+
+function encerrarSessaoBloqueada() {
+  localStorage.removeItem("user_ipora");
+  try {
+    sessionStorage.setItem(
+      "motivo_sessao",
+      "Sua conta foi bloqueada pela administração.",
+    );
+  } catch {
+    // sessionStorage pode estar indisponivel (ex.: navegacao privada). Ignora.
+  }
+  window.location.href = "/";
+}
+
+function ehUsuarioBloqueado(error: AxiosError): boolean {
+  const data: unknown = error.response?.data;
+  if (typeof data === "string") {
+    return /bloquead/i.test(data);
+  }
+  if (data && typeof data === "object") {
+    const registro = data as Record<string, unknown>;
+    const texto = registro.mensagem ?? registro.message ?? registro.erro ?? "";
+    return /bloquead/i.test(String(texto));
+  }
+  return false;
+}
+
+function mensagemAcessoNegado(url: string): string {
+  return url
+    ? `Você não tem permissão para acessar este recurso (${url}).`
+    : "Você não tem permissão para acessar este recurso.";
+}
 
 // Interceptor de resposta:
-// - 401: tenta renovar a sessao via /api/auth/refresh (cookie refresh_token).
-//   Se conseguir, refaz a requisicao original; se falhar, limpa o localStorage
-//   e redireciona para a tela de login ("/").
-// - 403: nao e tratado aqui (forbidden, nao sessao expirada). A rejeicao segue
-//   para o chamador sem logout.
+// - 401 (sessao expirada): renova via /api/auth/refresh e repete a requisicao
+//   original uma unica vez. Se o refresh falhar, limpa a sessao e volta ao login.
+// - 403: por compatibilidade com producao (que responde 403 vazio no lugar de
+//   401), tenta UMA recuperacao via refresh e repete a original uma vez. 403
+//   persistente apos o refresh e tratado como permissao/IDOR: mantem a sessao e
+//   emite aviso visual global (nunca falha em silencio). 403 de usuario
+//   bloqueado encerra a sessao imediatamente com motivo no sessionStorage.
 axios.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const original = error.config as RetriableConfig | undefined;
     const status = error.response?.status;
 
-    // Nao trata erros de autenticacao em endpoints de autenticacao
-    const url = original?.url ?? "";
+    if (!original || (status !== 401 && status !== 403)) {
+      return Promise.reject(error);
+    }
+
+    // Endpoints de autenticacao nunca passam por refresh/retry (evita loop em
+    // /api/auth/login, /refresh e /logout; login-otp cai no mesmo prefixo).
+    const url = original.url ?? "";
     const endpointAuth =
       url.includes("/api/auth/login") ||
       url.includes("/api/auth/refresh") ||
       url.includes("/api/auth/logout");
-
-    if (!original || status !== 401 || original._retry || endpointAuth) {
+    if (endpointAuth) {
       return Promise.reject(error);
     }
 
-    original._retry = true;
+    const temUsuario = !!lerUsuarioLogado();
 
-    try {
-      await axios.post(`${API_URL}/api/auth/refresh`);
-      return axios(original);
-    } catch (refreshError) {
-      localStorage.removeItem("user_ipora");
-      window.location.href = "/";
-      return Promise.reject(refreshError);
+    // ---- 401: sessao expirada/invalida -> refresh + retry unico ----
+    if (status === 401) {
+      if (original._retry || !temUsuario) {
+        return Promise.reject(error);
+      }
+      original._retry = true;
+      if (await renovarSessao()) {
+        return axios(original);
+      }
+      encerrarSessao();
+      return Promise.reject(error);
     }
+
+    // ---- 403 ----
+    // 1) Usuario bloqueado (o SecurityFilter responde "Usuário bloqueado").
+    //    Nao ha o que renovar: limpa a sessao e volta ao login com o motivo.
+    if (temUsuario && ehUsuarioBloqueado(error)) {
+      encerrarSessaoBloqueada();
+      return Promise.reject(error);
+    }
+
+    // 2) Sem usuario local nao ha sessao para recuperar (ex.: chamada externa
+    //    sem cookies, como o diagnostico GET /api/setores). Apenas propaga.
+    if (!temUsuario) {
+      return Promise.reject(error);
+    }
+
+    // 3) Ja tentamos recuperar uma vez e o 403 persistiu: e permissao/IDOR.
+    //    Mantem a sessao e avisa visualmente.
+    if (original._retry403) {
+      emitirAcessoNegado(mensagemAcessoNegado(url));
+      return Promise.reject(error);
+    }
+
+    // 4) Primeiro 403 com sessao: tenta UMA recuperacao via refresh e repete a
+    //    original uma unica vez. Se o refresh falhar, encerra a sessao; se
+    //    funcionar e o 403 voltar, cai no caso 3 (aviso, sem logout).
+    if (await renovarSessao()) {
+      original._retry403 = true;
+      return axios(original);
+    }
+    encerrarSessao();
+    return Promise.reject(error);
   }
 );
 
@@ -127,6 +237,42 @@ function MonitorInatividadeAtivo() {
   );
 }
 
+// Aviso visual global para 403 persistente apos o refresh (permissao/IDOR).
+// Fica fora do BrowserRouter para aparecer tambem durante a manutencao.
+function Notificacao403() {
+  const [mensagem, setMensagem] = useState<string | null>(null);
+
+  useEffect(() => {
+    const listener: ForbiddenListener = (msg) => setMensagem(msg);
+    forbiddenListeners.add(listener);
+    return () => {
+      forbiddenListeners.delete(listener);
+    };
+  }, []);
+
+  if (!mensagem) return null;
+
+  return (
+    <div
+      role="alert"
+      aria-live="assertive"
+      className="fixed top-4 right-4 z-[100] w-[calc(100%-2rem)] max-w-sm rounded-xl border border-red-200 bg-red-50 p-4 shadow-lg"
+    >
+      <div className="flex items-start gap-3">
+        <div className="flex-1 text-sm font-medium text-red-800">{mensagem}</div>
+        <button
+          type="button"
+          onClick={() => setMensagem(null)}
+          aria-label="Fechar aviso"
+          className="text-red-400 transition-colors hover:text-red-700"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const [emManutencao, setEmManutencao] = useState(false);
   const [mensagemManutencao, setMensagemManutencao] = useState(MENSAGEM_PADRAO);
@@ -162,24 +308,27 @@ function App() {
 
   // Em manutenção, somente o SUPER_ADMIN continua vendo o painel (para poder
   // acessar Definições e desligar a manutenção). Todos os demais veem a tela.
-  if (emManutencao && !isSuperAdmin) {
-    return <Manutencao mensagem={mensagemManutencao} />;
-  }
-
   return (
-    <BrowserRouter>
-      <MonitorInatividade />
-      <Routes>
-        <Route path="/" element={<Login />} />
-        <Route path="/termos" element={<Termos />} />
-        <Route path="/privacidade" element={<Privacidade />} />
-        <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
-        <Route path="/solicitacoes" element={<PrivateRoute><Solicitacoes /></PrivateRoute>} />
-        <Route path="/perfis" element={<PrivateRoute><GestaoPerfis /></PrivateRoute>} />
-        <Route path="/definicoes" element={<PrivateRoute><Definicoes /></PrivateRoute>} />
-        <Route path="/relatorios" element={<PrivateRoute><Relatorios /></PrivateRoute>} />
-      </Routes>
-    </BrowserRouter>
+    <>
+      <Notificacao403 />
+      {emManutencao && !isSuperAdmin ? (
+        <Manutencao mensagem={mensagemManutencao} />
+      ) : (
+        <BrowserRouter>
+          <MonitorInatividade />
+          <Routes>
+            <Route path="/" element={<Login />} />
+            <Route path="/termos" element={<Termos />} />
+            <Route path="/privacidade" element={<Privacidade />} />
+            <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
+            <Route path="/solicitacoes" element={<PrivateRoute><Solicitacoes /></PrivateRoute>} />
+            <Route path="/perfis" element={<PrivateRoute><GestaoPerfis /></PrivateRoute>} />
+            <Route path="/definicoes" element={<PrivateRoute><Definicoes /></PrivateRoute>} />
+            <Route path="/relatorios" element={<PrivateRoute><Relatorios /></PrivateRoute>} />
+          </Routes>
+        </BrowserRouter>
+      )}
+    </>
   );
 }
 
