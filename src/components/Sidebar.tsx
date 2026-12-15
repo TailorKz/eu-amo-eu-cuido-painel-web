@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import {
@@ -11,14 +11,7 @@ import {
 } from "lucide-react";
 import { API_URL } from "../lib/api";
 
-// Logo padrão por cidade. As telas podem sobrescrever passando `logoUrl`.
-const logosPorCidade: Record<string, string> = {
-  "Iporã do Oeste": "/logos/logoeuamoipora.png",
-  Itapiranga: "/logos/logoeuamoipora.png",
-  "São Miguel do Oeste": "/logos/logoeuamoipora.png",
-  Tunápolis: "/logos/logoeuamoipora.png",
-};
-
+// Logo usada quando não há logo configurada, a busca falha ou a imagem não carrega.
 const LOGO_PADRAO = "/logos/logoeuamoipora.png";
 
 // Perfis que podem gerar relatórios. Um mesmo acesso pode ter vários perfis
@@ -46,7 +39,7 @@ interface SidebarProps {
   activePath: string;
   /** Quantidade de notificações exibida na bolinha de "Solicitações". */
   totalNotificacoes?: number;
-  /** Logo da cidade. Se omitido, usa o mapeamento padrão. */
+  /** Logo da cidade. Se omitido, busca a logo da cidade do usuário logado. */
   logoUrl?: string;
   /** Callback opcional disparado antes da navegação (ex.: fechar o drawer mobile). */
   onNavigate?: (path: string) => void;
@@ -68,6 +61,37 @@ export default function Sidebar({
 }: SidebarProps) {
   const navigate = useNavigate();
   const usuario = lerUsuario();
+  const cidadeUsuario = usuario.cidade || "";
+  const temLogoProp = Boolean(logoUrl);
+
+  // Logo buscada da cidade do usuário. Só é consultada quando a prop `logoUrl`
+  // não foi informada.
+  const [logoBuscada, setLogoBuscada] = useState<string>("");
+  // Última logo que falhou ao carregar; nesse caso exibimos LOGO_PADRAO.
+  const [logoFalhou, setLogoFalhou] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (temLogoProp || !cidadeUsuario) return;
+
+    let ativo = true;
+    setLogoBuscada("");
+
+    axios
+      .get<{ logoUrl?: string }>(
+        `${API_URL}/api/configuracoes?cidade=${encodeURIComponent(cidadeUsuario)}`
+      )
+      .then((res) => {
+        if (ativo) setLogoBuscada(res.data?.logoUrl || "");
+      })
+      .catch((error) => {
+        console.error("Erro ao buscar a logo da cidade:", error);
+        if (ativo) setLogoBuscada("");
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, [cidadeUsuario, temLogoProp]);
 
   // Lista de perfis: alguns acessos (prefeitos) carregam vários perfis.
   const perfis: string[] = usuario.perfis?.length
@@ -77,8 +101,9 @@ export default function Sidebar({
   const isSuperAdmin = perfis.includes("SUPER_ADMIN");
   const podeGerarRelatorio = perfis.some((p) => PERFIS_RELATORIO.includes(p));
 
-  const logoAtual =
-    logoUrl || logosPorCidade[usuario.cidade || ""] || LOGO_PADRAO;
+  // Prioridade: prop `logoUrl` > logo buscada da cidade > LOGO_PADRAO.
+  const logoCandidata = logoUrl || logoBuscada || LOGO_PADRAO;
+  const logoAtual = logoCandidata === logoFalhou ? LOGO_PADRAO : logoCandidata;
 
   const rotuloSetor = isSuperAdmin
     ? "ADMINISTRAÇÃO GERAL"
@@ -137,6 +162,7 @@ export default function Sidebar({
             src={logoAtual}
             alt={`Eu amo ${usuario.cidade ?? ""} eu cuido`}
             className="h-16 w-auto object-contain"
+            onError={() => setLogoFalhou(logoCandidata)}
           />
         </div>
         <span className="text-xs font-bold text-gray-400 uppercase tracking-wider text-center">

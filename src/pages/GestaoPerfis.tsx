@@ -258,7 +258,19 @@ export default function GestaoPerfis() {
     } catch (error) {
       if (handleAuthError(error)) return;
       console.error(error);
-      alert("Erro ao excluir a conta do utilizador.");
+      // 409: o backend recusa a exclusao e devolve a orientacao (ex.: "bloqueie
+      // a conta em vez de excluir") no corpo como string. Mostra essa mensagem
+      // em vez do generico. Demais erros caem no fallback generico.
+      if (axios.isAxiosError(error) && error.response?.status === 409) {
+        const detalhe = error.response?.data;
+        alert(
+          typeof detalhe === "string" && detalhe
+            ? detalhe
+            : "Erro ao excluir a conta do utilizador.",
+        );
+      } else {
+        alert("Erro ao excluir a conta do utilizador.");
+      }
     } finally {
       setIsSaving(false);
     }

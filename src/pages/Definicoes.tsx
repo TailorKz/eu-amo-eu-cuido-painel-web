@@ -410,7 +410,18 @@ export default function Definicoes() {
     } catch (error) {
       if (handleAuthError(error)) return;
       console.error(error);
-      alert("Erro ao salvar setor.");
+      // Mostra a mensagem real do backend quando ela vier (ex.: error.response.data
+      // string), com fallback para a mensagem generica.
+      if (axios.isAxiosError(error)) {
+        const detalhe = error.response?.data;
+        alert(
+          typeof detalhe === "string" && detalhe
+            ? `Erro ao salvar setor: ${detalhe}`
+            : `Erro ao salvar setor (HTTP ${error.response?.status ?? "?"}).`
+        );
+      } else {
+        alert("Erro ao salvar setor.");
+      }
     } finally {
       setIsSavingSetor(false);
     }

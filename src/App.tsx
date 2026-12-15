@@ -26,17 +26,48 @@ type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean; _retry40
 // compartilham a MESMA promessa de refresh, evitando rotacionar o refresh token
 // em paralelo (o que invalidaria as demais e derrubaria a sessao).
 // ---------------------------------------------------------------------------
-let refreshEmAndamento: Promise<boolean> | null = null;
+//
+// Resultado tipado do refresh, para que o interceptor distinga:
+//  - "ok":            renovacao concluida (a requisicao original pode repetir);
+//  - "sessaoInvalida": o backend confirmou 401 apos o retry unico (a sessao
+//                     realmente acabou — ou corrida entre abas vencida);
+//  - "falhaTemporaria": erro de rede, 5xx ou outro status inesperado (nao deve
+//                     derrubar a sessao, apenas propagar o erro).
+type ResultadoRefresh = "ok" | "sessaoInvalida" | "falhaTemporaria";
 
-function renovarSessao(): Promise<boolean> {
+let refreshEmAndamento: Promise<ResultadoRefresh> | null = null;
+
+function renovarSessao(): Promise<ResultadoRefresh> {
   if (!refreshEmAndamento) {
-    refreshEmAndamento = axios
-      .post(`${API_URL}/api/auth/refresh`)
-      .then(() => true)
-      .catch(() => false)
-      .finally(() => {
-        refreshEmAndamento = null;
-      });
+    refreshEmAndamento = (async (): Promise<ResultadoRefresh> => {
+      try {
+        await axios.post(`${API_URL}/api/auth/refresh`);
+        return "ok";
+      } catch (erro) {
+        // 401 aqui pode ser corrida entre abas: outra aba rotacionou o refresh
+        // token segundos antes ("Refresh token já rotacionado"). O backend nao
+        // revoga a familia nesse caso e o cookie ja foi atualizado, entao uma
+        // unica nova tentativa apos uma breve espera costuma funcionar.
+        // Outros erros (rede, 5xx...) sao falha temporaria e nao sao retentados.
+        const status = axios.isAxiosError(erro)
+          ? erro.response?.status
+          : undefined;
+        if (status !== 401) return "falhaTemporaria";
+
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        try {
+          await axios.post(`${API_URL}/api/auth/refresh`);
+          return "ok";
+        } catch (erroRetry) {
+          const statusRetry = axios.isAxiosError(erroRetry)
+            ? erroRetry.response?.status
+            : undefined;
+          return statusRetry === 401 ? "sessaoInvalida" : "falhaTemporaria";
+        }
+      }
+    })().finally(() => {
+      refreshEmAndamento = null;
+    });
   }
   return refreshEmAndamento;
 }
@@ -55,6 +86,14 @@ function emitirAcessoNegado(mensagem: string) {
 
 function encerrarSessao() {
   localStorage.removeItem("user_ipora");
+  try {
+    sessionStorage.setItem(
+      "motivo_sessao",
+      "Sua sessão expirou. Faça login novamente.",
+    );
+  } catch {
+    // sessionStorage pode estar indisponivel (ex.: navegacao privada). Ignora.
+  }
   window.location.href = "/";
 }
 
@@ -92,12 +131,16 @@ function mensagemAcessoNegado(url: string): string {
 
 // Interceptor de resposta:
 // - 401 (sessao expirada): renova via /api/auth/refresh e repete a requisicao
-//   original uma unica vez. Se o refresh falhar, limpa a sessao e volta ao login.
-// - 403: por compatibilidade com producao (que responde 403 vazio no lugar de
-//   401), tenta UMA recuperacao via refresh e repete a original uma vez. 403
-//   persistente apos o refresh e tratado como permissao/IDOR: mantem a sessao e
-//   emite aviso visual global (nunca falha em silencio). 403 de usuario
-//   bloqueado encerra a sessao imediatamente com motivo no sessionStorage.
+//   original uma unica vez. Se a renovacao indicar "sessaoInvalida", limpa a
+//   sessao e volta ao login com o motivo no sessionStorage. Se for
+//   "falhaTemporaria" (rede/5xx), propaga o erro SEM derrubar a sessao.
+// - 403 (permissao/IDOR): por compatibilidade com producao (que responde 403
+//   vazio no lugar de 401), tenta UMA recuperacao via refresh e repete a
+//   original uma vez. Se o 403 persistir, emite o aviso visual global de acesso
+//   negado e propaga o erro, SEM logout. Se o refresh indicar "sessaoInvalida",
+//   emite o aviso e encerra a sessao (a sessao realmente acabou). Unica excecao:
+//   403 de usuario bloqueado encerra a sessao imediatamente com motivo no
+//   sessionStorage.
 axios.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
@@ -127,10 +170,16 @@ axios.interceptors.response.use(
         return Promise.reject(error);
       }
       original._retry = true;
-      if (await renovarSessao()) {
+      const resultado = await renovarSessao();
+      if (resultado === "ok") {
         return axios(original);
       }
-      encerrarSessao();
+      if (resultado === "sessaoInvalida") {
+        encerrarSessao();
+        return Promise.reject(error);
+      }
+      // "falhaTemporaria": rede/5xx — propaga o erro SEM apagar a sessao
+      // (nao deslogue o usuario por queda de rede).
       return Promise.reject(error);
     }
 
@@ -149,20 +198,26 @@ axios.interceptors.response.use(
     }
 
     // 3) Ja tentamos recuperar uma vez e o 403 persistiu: e permissao/IDOR.
-    //    Mantem a sessao e avisa visualmente.
+    //    Mantem a sessao, emite o aviso de acesso negado e propaga o erro.
     if (original._retry403) {
       emitirAcessoNegado(mensagemAcessoNegado(url));
       return Promise.reject(error);
     }
 
     // 4) Primeiro 403 com sessao: tenta UMA recuperacao via refresh e repete a
-    //    original uma unica vez. Se o refresh falhar, encerra a sessao; se
-    //    funcionar e o 403 voltar, cai no caso 3 (aviso, sem logout).
-    if (await renovarSessao()) {
+    //    original uma unica vez. Se o refresh funcionar e o 403 voltar, cai no
+    //    caso 3 (aviso + mantem sessao). Se o refresh indicar "sessaoInvalida",
+    //    a sessao realmente acabou: emite o aviso e encerra. Se for
+    //    "falhaTemporaria" (rede/5xx), emite o aviso e mantem a sessao.
+    const resultado = await renovarSessao();
+    if (resultado === "ok") {
       original._retry403 = true;
       return axios(original);
     }
-    encerrarSessao();
+    emitirAcessoNegado(mensagemAcessoNegado(url));
+    if (resultado === "sessaoInvalida") {
+      encerrarSessao();
+    }
     return Promise.reject(error);
   }
 );
