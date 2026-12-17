@@ -231,6 +231,8 @@ export default function Solicitacoes() {
   const [isSaving,    setIsSaving]    = useState(false);
 
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  // Ref do textarea do chat para controlar a altura (auto-crescimento).
+  const chatInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (chatContainerRef.current) {
@@ -385,6 +387,14 @@ export default function Solicitacoes() {
     return () => clearInterval(intervalo);
   }, [chamadoSelecionado]);
 
+  // Ajusta a altura do textarea do chat conforme o conteúdo, até 120px (depois, scroll interno).
+  const ajustarAlturaChat = () => {
+    const el = chatInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 120) + "px";
+  };
+
   const handleEnviarMensagemChat = async () => {
     if (!novaMensagem.trim() || !chamadoSelecionado) return;
     setIsEnviandoMsg(true);
@@ -395,6 +405,10 @@ export default function Solicitacoes() {
         { params: { texto: novaMensagem, remetente: "PREFEITURA" } }
       );
       setNovaMensagem("");
+      // Volta o textarea à altura original após enviar.
+      if (chatInputRef.current) {
+        chatInputRef.current.style.height = "auto";
+      }
       carregarMensagens(chamadoSelecionado.id);
     } catch (error) {
       if (handleAuthError(error)) return;
@@ -858,11 +872,20 @@ export default function Solicitacoes() {
                           })
                         )}
                       </div>
-                      <div className="p-2.5 sm:p-3 bg-white border-t border-gray-200 flex gap-2 sm:gap-3 items-center">
-                        <input type="text" placeholder="Escreva uma mensagem..." value={novaMensagem}
-                          onChange={(e) => setNovaMensagem(e.target.value)}
-                          onKeyDown={(e) => e.key === "Enter" && handleEnviarMensagemChat()}
-                          className="flex-1 px-3 sm:px-4 py-2 sm:py-2.5 bg-gray-100 border-transparent rounded-full focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs sm:text-sm"
+                      <div className="p-2.5 sm:p-3 bg-white border-t border-gray-200 flex gap-2 sm:gap-3 items-end">
+                        <textarea ref={chatInputRef} rows={1} placeholder="Escreva uma mensagem..." value={novaMensagem}
+                          onChange={(e) => {
+                            setNovaMensagem(e.target.value);
+                            ajustarAlturaChat();
+                          }}
+                          onKeyDown={(e) => {
+                            // Enter envia; Shift+Enter insere quebra de linha.
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              handleEnviarMensagemChat();
+                            }
+                          }}
+                          className="flex-1 px-3 sm:px-4 py-2 sm:py-2.5 bg-gray-100 border-transparent rounded-2xl focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs sm:text-sm resize-none overflow-y-auto max-h-[120px] whitespace-pre-wrap break-words leading-snug"
                         />
                         <button onClick={handleEnviarMensagemChat} disabled={isEnviandoMsg || !novaMensagem.trim()}
                           className="bg-primary hover:bg-primaryDark text-white w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-transform hover:scale-105 active:scale-95 disabled:opacity-50 shadow-md flex-shrink-0"

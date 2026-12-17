@@ -23,10 +23,11 @@ interface Chamado {
   dataCriacao: string;
 }
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; border: string }> = {
-  PENDENTE:     { label: "Pendente",     color: "#EF4444", bg: "#FEF2F2", border: "#FECACA" },
-  EM_ANDAMENTO: { label: "Em Andamento", color: "#F59E0B", bg: "#FFFBEB", border: "#FDE68A" },
-  RESOLVIDO:    { label: "Resolvido",    color: "#10B981", bg: "#ECFDF5", border: "#A7F3D0" },
+// Fundos/bordas das células são derivados da cor (hex + alpha), funcionando em claro e escuro
+const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
+  PENDENTE:     { label: "Pendente",     color: "#EF4444" },
+  EM_ANDAMENTO: { label: "Em Andamento", color: "#F59E0B" },
+  RESOLVIDO:    { label: "Resolvido",    color: "#10B981" },
 };
 
 const PIE_COLORS = ["#EF4444", "#F59E0B", "#10B981"];
@@ -73,7 +74,7 @@ function MatrizCell({ valor, setor, status, total, onClick }: {
         title={`${valor} chamado(s) ${cfg.label} em ${setor}`}
         className="group inline-flex flex-col items-center gap-0.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl border
           transition-all duration-200 hover:shadow-md hover:-translate-y-0.5 min-w-[48px] sm:min-w-[64px]"
-        style={{ backgroundColor: cfg.bg, borderColor: cfg.border }}
+        style={{ backgroundColor: `${cfg.color}1A`, borderColor: `${cfg.color}40` }}
       >
         <span className="text-base sm:text-lg font-bold leading-none" style={{ color: cfg.color }}>{valor}</span>
         <span className="text-[10px] font-medium text-gray-400">{pct}%</span>
@@ -444,7 +445,7 @@ export default function Dashboard() {
                           <td key={status} className="p-1 sm:p-2 text-center">
                             <button onClick={() => irParaSolicitacoes({ status })}
                               className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-colors hover:opacity-80"
-                              style={{ color: cfg.color, backgroundColor: cfg.bg }}
+                              style={{ color: cfg.color, backgroundColor: `${cfg.color}1A` }}
                             >
                               {total}
                             </button>

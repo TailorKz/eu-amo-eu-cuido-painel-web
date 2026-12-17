@@ -373,7 +373,7 @@ export default function Login() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4">
       <div className="bg-white rounded-2xl shadow-xl flex w-full max-w-4xl overflow-hidden">
-        <div className="hidden md:flex flex-col justify-center items-center w-1/2 bg-gradient-to-br from-blue-100 to-primary p-12 text-white">
+        <div className="hidden md:flex flex-col justify-center items-center w-1/2 bg-gradient-to-br from-blue-100 to-primary dark:from-slate-800 dark:to-primary p-12 text-white">
           
           <img 
             // <-- AQUI: Usa a logo da cidade escolhida, ou a padrão se não tiver
@@ -581,7 +581,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={isLoading || isValidando}
-              className="w-full bg-primary hover:bg-primaryDark text-white font-bold py-3 px-4 rounded-xl transition-colors duration-300 mt-2 shadow-lg shadow-blue-200 disabled:opacity-70"
+              className="w-full bg-primary hover:bg-primaryDark text-white font-bold py-3 px-4 rounded-xl transition-colors duration-300 mt-2 shadow-lg shadow-blue-200 dark:shadow-none disabled:opacity-70"
             >
               {etapa === "senha" &&
                 (isLoading ? "A verificar..." : "Entrar no Sistema")}

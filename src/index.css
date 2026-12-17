@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-primary: #1F41BB;
   --color-primaryDark: #152e8a;
@@ -7,4 +9,380 @@
 
 body {
   background-color: #F4F7F8;
+}
+
+/* ============================================================================
+   TEMA ESCURO
+   ----------------------------------------------------------------------------
+   A classe `.dark` é aplicada no <html> pelo hook useTema. Todas as regras
+   abaixo usam `.dark` como ancestral e ficam FORA de @layer, o que as faz
+   vencer as utilities do Tailwind por camada (estilos sem camada têm
+   precedência sobre estilos em camada).
+
+   Estratégia:
+   - Escala neutra (gray) é remapeada por VARIÁVEIS, então bg-/text-/border-/
+     divide-/hover: de cinza se ajustam automaticamente em todo o app.
+   - Tints de acento (50/100/200) e textos claros (400–800) são sobrescritos
+     por SELETORES específicos, para não afetar os botões/badges sólidos
+     (bg-*-500/600 etc.) que mantêm texto branco.
+   ============================================================================ */
+
+/* Controles nativos (selects, date pickers, scrollbars) e escala neutra */
+.dark {
+  color-scheme: dark;
+
+  /* Remapeamento da escala neutra (inverte claro/escuro) */
+  --color-gray-50: #0f172a;
+  --color-gray-100: #273449;
+  --color-gray-200: #334155;
+  --color-gray-300: #475569;
+  --color-gray-400: #94a3b8;
+  --color-gray-500: #a8b3c4;
+  --color-gray-600: #bdc7d6;
+  --color-gray-700: #d2dae6;
+  --color-gray-800: #e6ebf2;
+  --color-gray-900: #f5f8fb;
+
+  /* Scrollbar discreta (Firefox) */
+  scrollbar-color: #334155 #0f172a;
+}
+
+/* Fundo e texto base */
+.dark body {
+  background-color: #0f172a;
+  color: #e6ebf2;
+}
+
+/* Hierarquia de superfícies: escurece apenas os shells de página (bg-gray-100
+   com h-screen/min-h-screen), que sem isso ficariam mais claros que os cards.
+   O seletor composto não afeta chips/inputs que também usam bg-gray-100. */
+.dark .bg-gray-100.h-screen,
+.dark .bg-gray-100.min-h-screen {
+  background-color: #0b1220;
+}
+
+/* Superfícies brancas (bg-white NÃO é cinza, então precisa de override) */
+.dark .bg-white {
+  background-color: #1e293b;
+}
+.dark .focus\:bg-white:focus {
+  background-color: #1e293b;
+}
+
+/* Placeholder de inputs */
+.dark ::placeholder {
+  color: #7c8aa0;
+}
+
+/* Hover suave em itens de menu/linhas (cinza) */
+.dark .hover\:bg-gray-50:hover {
+  background-color: rgba(148, 163, 184, 0.10);
+}
+.dark .hover\:bg-gray-200:hover {
+  background-color: #334155;
+}
+
+/* Hover do botão cinza (bg-gray-300 hover:bg-gray-400): evita baixo contraste
+   com o texto text-gray-700 remapeado */
+.dark .hover\:bg-gray-400:hover {
+  background-color: #526071;
+}
+
+/* Texto decorativo cinza-300 (chevron e traço "—" no Dashboard): fica escuro
+   demais sobre superfície escura, então é clareado */
+.dark .text-gray-300 {
+  color: #64748b;
+}
+
+/* ----------------------------------------------------------------------------
+   MARCA (primary): só o TEXTO é clareado; fundos de botão permanecem azuis.
+   ---------------------------------------------------------------------------- */
+.dark .text-primary {
+  color: #8fb0ff;
+}
+.dark .hover\:text-primary:hover {
+  color: #8fb0ff;
+}
+.dark .hover\:text-primaryDark:hover {
+  color: #a9c2ff;
+}
+
+/* ----------------------------------------------------------------------------
+   VERMELHO
+   ---------------------------------------------------------------------------- */
+.dark .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+.dark .hover\:bg-red-50:hover {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+.dark .bg-red-50\/40 {
+  background-color: rgba(239, 68, 68, 0.07);
+}
+.dark .bg-red-100 {
+  background-color: rgba(239, 68, 68, 0.24);
+}
+.dark .hover\:bg-red-100:hover {
+  background-color: rgba(239, 68, 68, 0.24);
+}
+.dark .border-red-100 {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.dark .border-red-200 {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.dark .hover\:border-red-200:hover {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.dark .text-red-400 {
+  color: #f87171;
+}
+.dark .text-red-500 {
+  color: #f87171;
+}
+.dark .hover\:text-red-500:hover {
+  color: #f87171;
+}
+.dark .text-red-600 {
+  color: #fca5a5;
+}
+.dark .hover\:text-red-600:hover {
+  color: #fca5a5;
+}
+.dark .text-red-700 {
+  color: #fca5a5;
+}
+.dark .hover\:text-red-700:hover {
+  color: #fca5a5;
+}
+.dark .text-red-800 {
+  color: #fecaca;
+}
+
+/* ----------------------------------------------------------------------------
+   VERDE / ESMERALDA
+   ---------------------------------------------------------------------------- */
+.dark .bg-green-50 {
+  background-color: rgba(34, 197, 94, 0.14);
+}
+.dark .hover\:bg-green-50:hover {
+  background-color: rgba(34, 197, 94, 0.14);
+}
+.dark .bg-green-100 {
+  background-color: rgba(34, 197, 94, 0.24);
+}
+.dark .text-green-500 {
+  color: #4ade80;
+}
+.dark .text-green-600 {
+  color: #86efac;
+}
+.dark .text-green-700 {
+  color: #86efac;
+}
+.dark .border-green-200 {
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.dark .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.24);
+}
+.dark .hover\:bg-emerald-100:hover {
+  background-color: rgba(16, 185, 129, 0.24);
+}
+.dark .text-emerald-500 {
+  color: #34d399;
+}
+.dark .text-emerald-600 {
+  color: #6ee7b7;
+}
+.dark .text-emerald-700 {
+  color: #6ee7b7;
+}
+.dark .border-emerald-200 {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+/* ----------------------------------------------------------------------------
+   AZUL
+   ---------------------------------------------------------------------------- */
+.dark .bg-blue-50 {
+  background-color: rgba(59, 130, 246, 0.16);
+}
+.dark .hover\:bg-blue-50:hover {
+  background-color: rgba(59, 130, 246, 0.16);
+}
+.dark .bg-blue-50\/30 {
+  background-color: rgba(59, 130, 246, 0.05);
+}
+.dark .bg-blue-50\/40 {
+  background-color: rgba(59, 130, 246, 0.06);
+}
+.dark .bg-blue-50\/50 {
+  background-color: rgba(59, 130, 246, 0.08);
+}
+.dark .bg-blue-100 {
+  background-color: rgba(59, 130, 246, 0.26);
+}
+.dark .bg-blue-200 {
+  background-color: rgba(59, 130, 246, 0.36);
+}
+.dark .text-blue-400 {
+  color: #60a5fa;
+}
+.dark .text-blue-500 {
+  color: #60a5fa;
+}
+.dark .text-blue-600 {
+  color: #93c5fd;
+}
+.dark .hover\:text-blue-600:hover {
+  color: #93c5fd;
+}
+.dark .text-blue-700 {
+  color: #93c5fd;
+}
+.dark .hover\:text-blue-700:hover {
+  color: #93c5fd;
+}
+.dark .border-blue-100 {
+  border-color: rgba(59, 130, 246, 0.30);
+}
+.dark .border-blue-200 {
+  border-color: rgba(59, 130, 246, 0.40);
+}
+.dark .border-blue-300 {
+  border-color: rgba(59, 130, 246, 0.40);
+}
+.dark .hover\:border-blue-300:hover {
+  border-color: rgba(59, 130, 246, 0.40);
+}
+
+/* ----------------------------------------------------------------------------
+   ÂMBAR / AMARELO / LARANJA
+   ---------------------------------------------------------------------------- */
+.dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+.dark .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.24);
+}
+.dark .text-amber-500 {
+  color: #fbbf24;
+}
+.dark .text-amber-700 {
+  color: #fcd34d;
+}
+.dark .border-amber-100 {
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.dark .bg-yellow-100 {
+  background-color: rgba(250, 204, 21, 0.20);
+}
+.dark .text-yellow-700 {
+  color: #fde047;
+}
+
+.dark .bg-orange-50 {
+  background-color: rgba(249, 115, 22, 0.14);
+}
+.dark .bg-orange-50\/40 {
+  background-color: rgba(249, 115, 22, 0.06);
+}
+.dark .bg-orange-50\/60 {
+  background-color: rgba(249, 115, 22, 0.08);
+}
+
+/* ----------------------------------------------------------------------------
+   ROXO / ÍNDIGO
+   ---------------------------------------------------------------------------- */
+.dark .bg-purple-50 {
+  background-color: rgba(168, 85, 247, 0.14);
+}
+.dark .bg-purple-100 {
+  background-color: rgba(168, 85, 247, 0.24);
+}
+.dark .hover\:bg-purple-200:hover {
+  background-color: rgba(168, 85, 247, 0.32);
+}
+.dark .text-purple-500 {
+  color: #c084fc;
+}
+.dark .text-purple-700 {
+  color: #d8b4fe;
+}
+.dark .border-purple-200 {
+  border-color: rgba(168, 85, 247, 0.35);
+}
+
+.dark .bg-indigo-50 {
+  background-color: rgba(99, 102, 241, 0.16);
+}
+.dark .text-indigo-500 {
+  color: #a5b4fc;
+}
+.dark .text-indigo-600 {
+  color: #a5b4fc;
+}
+.dark .border-indigo-300 {
+  border-color: rgba(99, 102, 241, 0.45);
+}
+
+/* ----------------------------------------------------------------------------
+   Cores arbitrárias (hex) usadas em ícones da página de Termos.
+   Em tema escuro esses tons escuros ficariam ilegíveis sobre os tints claros.
+   ---------------------------------------------------------------------------- */
+.dark .text-\[\#1F41BB\] {
+  color: #93c5fd;
+}
+.dark .text-\[\#E65100\] {
+  color: #fb923c;
+}
+.dark .text-\[\#C62828\] {
+  color: #fca5a5;
+}
+
+/* ----------------------------------------------------------------------------
+   GRÁFICOS RECHARTS (tooltip usa style inline claro; forçamos com !important)
+   ---------------------------------------------------------------------------- */
+.dark .recharts-default-tooltip {
+  background-color: #1e293b !important;
+  border-color: #334155 !important;
+}
+.dark .recharts-default-tooltip .recharts-tooltip-label {
+  color: #e6ebf2 !important;
+}
+.dark .recharts-cartesian-axis-tick text {
+  fill: #94a3b8;
+}
+.dark .recharts-cartesian-grid line {
+  stroke: #334155;
+}
+.dark .recharts-tooltip-cursor {
+  fill: rgba(148, 163, 184, 0.12);
+}
+.dark .recharts-legend-item-text {
+  color: #cbd5e1 !important;
+}
+
+/* ----------------------------------------------------------------------------
+   SCROLLBAR discreta (WebKit/Blink)
+   ---------------------------------------------------------------------------- */
+.dark ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.dark ::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 8px;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
 }

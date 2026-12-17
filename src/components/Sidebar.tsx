@@ -10,6 +10,8 @@ import {
   FileDown,
 } from "lucide-react";
 import { API_URL } from "../lib/api";
+import { useTema } from "../hooks/useTema";
+import TemaSwitch from "./TemaSwitch";
 
 // Logo usada quando não há logo configurada, a busca falha ou a imagem não carrega.
 const LOGO_PADRAO = "/logos/logoeuamoipora.png";
@@ -61,6 +63,7 @@ export default function Sidebar({
 }: SidebarProps) {
   const navigate = useNavigate();
   const usuario = lerUsuario();
+  const { escuro, alternar } = useTema();
   const cidadeUsuario = usuario.cidade || "";
   const temLogoProp = Boolean(logoUrl);
 
@@ -200,6 +203,12 @@ export default function Sidebar({
       </nav>
 
       <div className="p-4 border-t border-gray-100">
+        {/* Linha clicável inteira: o checkbox do switch fica dentro da label (uma única vez) */}
+        <label className="flex items-center gap-3 p-3 text-gray-600 hover:bg-gray-50 rounded-lg transition-colors w-full text-sm font-medium cursor-pointer">
+          <span className="flex-1">{escuro ? "Tema claro" : "Tema escuro"}</span>
+          <TemaSwitch escuro={escuro} alternar={alternar} />
+        </label>
+
         <button
           onClick={handleLogout}
           className="flex items-center gap-3 p-3 text-red-500 hover:bg-red-50 rounded-lg transition-colors w-full text-sm font-medium"
